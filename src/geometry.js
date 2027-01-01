@@ -1,6 +1,5 @@
 // Shared measurements, colours and mesh builders.
 import * as THREE from 'three';
-import { scaleOutline } from './textures.js';
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 
@@ -10,14 +9,15 @@ export const toY = (py) => (838 - py) * PX;
 
 const colour = (hex) => new THREE.Color(hex);
 export const PALETTE = {
-  back: colour(0x2c2f35),
-  flank: colour(0x423f40),
-  under: colour(0x574d47),
-  belly: colour(0x685b4d),
-  snout: colour(0x5c534f),
-  ink: colour(0x100c0e),
-  hornBase: colour(0x1c1816),
-  hornTip: colour(0x8c7a62),
+  back: colour(0x0e4a2a),
+  flank: colour(0x1f7436),
+  under: colour(0x47922f),
+  belly: colour(0x90ba48),
+  snout: colour(0x2f6a32),
+  glint: colour(0xa6d64a), // the pale tips of feathers
+  ink: colour(0x0b130c),
+  antlerBase: colour(0x6a4a2d),
+  antlerTip: colour(0xeadfc0),
   claw: colour(0x2a221d),
   clawTip: colour(0xc9bb9c),
   toothRoot: colour(0xb99f79),
@@ -32,7 +32,7 @@ export function mesh(geometry, material, parent, name) {
   return m;
 }
 
-// Vertices that only touch collapsed triangles (scale tips, cap poles) come out
+// Vertices that only touch collapsed triangles (feather points, cap poles) come out
 // with a zero normal, which glTF does not allow. Borrow one from the same spot.
 // Returns the [vertex, donor] pairs so animated meshes can reuse them.
 export function repairNormals(geometry, pairs) {
@@ -75,6 +75,13 @@ export class Buffers {
 
   get count() {
     return this.positions.length / 3;
+  }
+
+  append(other) {
+    const offset = this.count;
+    for (const key of ['positions', 'uvs', 'colors', 'arc']) for (const value of other[key]) this[key].push(value);
+    for (const i of other.indices) this.indices.push(i + offset);
+    return this;
   }
 
   // Triangulates a (rows+1) x (cols+1) block of vertices added in row order.
@@ -167,7 +174,7 @@ export class Tube {
       .addScaledVector(f.B, Math.sin(phi) * (r * this.squash + lift));
   }
 
-  // The hide underneath the scales. color: (s, phi) => THREE.Color
+  // The hide underneath the feathers. color: (s, phi) => THREE.Color
   geometry({ radial = 24, color, step = 0.06, lift = 0 }) {
     const buf = new Buffers();
     const r0 = this.samples[0].r;
@@ -190,64 +197,72 @@ export class Tube {
   }
 }
 
-// Vertex layout of one scale; small scales get the coarse one.
-const FINE = { along: [0, 0.36, 0.66, 0.89, 1], across: [-1, -0.55, 0, 0.55, 1] };
-const COARSE = { along: [0, 0.55, 0.88, 1], across: [-1, 0, 1] };
+// Where a feather is cut across, from quill (0) to point (1), and how wide the
+// strip is there. The texture cuts the feather's outline out of it.
+const ALONG = [0, 0.25, 0.55, 0.82, 1];
+const HALF = [0.16, 0.5, 0.5, 0.42, 0.2];
 
-// A solid, keeled reptile scale. place(a, across, height) returns the point
-// a of the way from base to tip, `across` widths off the centre line and
-// `height` above the hide. The outer ring of vertices turns down into the hide,
-// which gives each scale a rounded, shadow-casting edge.
-export function addScale(buf, rand, place, { width, color, arcAt = () => 0, lift = 1, keel = 1, coarse = false }) {
-  const { along, across: columns } = coarse ? COARSE : FINE;
+// One feather with a raised shaft. place(a, across, height) returns the
+// point a of the way from quill to point, `across` widths off the shaft and
+// `height` above whatever it grows from.
+export function addFeather(buf, rand, place, { width, color, tipColor = color, arcAt = () => 0, lift = 1 }) {
   const variant = Math.floor(rand() * 4);
   const first = buf.count;
-  const vertex = (a, w, skirt) => {
-    const across = w * scaleOutline(a);
-    const ridge = w === 0 ? Math.sin(Math.PI * Math.min(1, a * 0.92)) : 0;
-    const height = skirt
-      ? -0.012
-      : width * (0.035 + 0.17 * a * a * lift + 0.07 * (1 - w * w) + 0.09 * ridge * keel);
-    const shade = skirt ? 0.4 : lerp(0.55, 1.05, smoothstep(a, 0, 0.55)) * (1 + 0.2 * ridge);
-    buf.vertex(place(a, across, height), (variant + 0.5 + across) / 4, 1 - a, color, arcAt(a), shade);
-  };
-  for (let i = 0; i <= along.length; i++) {
-    const a = along[Math.min(i, along.length - 1)];
-    const end = i === along.length;
-    vertex(a, -1, true);
-    for (const w of columns) vertex(a, w, end);
-    vertex(a, 1, true);
-  }
-  buf.grid(first, along.length, columns.length + 1);
+  const mixed = new THREE.Color();
+  ALONG.forEach((a, i) => {
+    mixed.copy(color).lerp(tipColor, smoothstep(a, 0.4, 1));
+    for (const w of [-1, 0, 1]) {
+      const across = w * HALF[i];
+      const height = width * (0.02 + 0.27 * a * a * lift + (w ? 0 : 0.08 * (1 - a)));
+      const shade = lerp(0.46, 1.08, smoothstep(a, 0, 0.6)) * (w ? 0.86 : 1.05);
+      buf.vertex(place(a, across, height), (variant + 0.5 + across) / 4, 1 - a, mixed, arcAt(a), shade);
+    }
+  });
+  buf.grid(first, ALONG.length - 1, 2);
 }
 
-// Rows of overlapping scales around a tube, tips pointing along it.
-export function scaleTube(tube, rand, buf, { from, to, widthAt, colorAt, skip, lift, keel, coarse }) {
+// Rows of overlapping feathers around a tube, points lying along it.
+export function featherTube(tube, rand, buf, { from, to, widthAt, colorAt, tipAt, skip, lift, long = 2.4 }) {
   let s = from ?? -tube.samples[0].r * 0.7;
   const end = to ?? tube.length + tube.samples.at(-1).r * 0.2;
   for (let row = 0; s < end; row++) {
     const inside = clamp(s, 0, tube.length);
     const r = tube.frame(inside).r;
     const width = widthAt(r, inside);
-    const length = width * 1.1;
-    const count = Math.max(5, Math.round((2 * Math.PI * r) / (width * 0.8)));
+    const length = width * long;
+    const count = Math.max(5, Math.round((2 * Math.PI * r) / (width * 0.68)));
     for (let j = 0; j < count; j++) {
-      const phi = ((j + (row % 2) * 0.5 + (rand() - 0.5) * 0.2) / count) * Math.PI * 2;
-      const s0 = s + (rand() - 0.5) * length * 0.16;
-      const w = width * (0.92 + rand() * 0.22);
-      const l = length * (0.9 + rand() * 0.22);
-      if (skip?.(s0 + l * 0.5, phi)) continue;
-      addScale(buf, rand, (a, across, h) => tube.point(s0 + a * l, phi + (across * w) / r, h), {
-        width: w, color: colorAt(s0, phi, rand), arcAt: (a) => s0 + a * l, lift, keel, coarse,
+      const phi = ((j + (row % 2) * 0.5 + (rand() - 0.5) * 0.3) / count) * Math.PI * 2;
+      const s0 = s + (rand() - 0.5) * length * 0.2;
+      const w = width * (0.9 + rand() * 0.25);
+      const l = length * (0.85 + rand() * 0.3);
+      if (skip?.(s0 + l * 0.4, phi)) continue;
+      const color = colorAt(s0, phi);
+      addFeather(buf, rand, (a, across, h) => tube.point(s0 + a * l, phi + (across * w) / r, h), {
+        width: w, color, tipColor: tipAt?.(color), arcAt: (a) => s0 + a * l, lift,
       });
     }
-    s += length * 0.5;
+    s += length * 0.36;
   }
   return buf;
 }
 
-// A curved, tapering horn, claw, tooth or spine, flattened in depth by `squash`.
-export function spike(buf, { base, bend, tip, radius, from, to, squash = 1, rings = 0, radial = 10, steps = 14, arc = 0 }) {
+// A single long feather along a curve, its vane facing `facing`. It all moves
+// with one spot on the spine, `arc`.
+export function plume(buf, rand, { base, bend, tip, width, facing, color, tipColor, arc = 0 }) {
+  const curve = new THREE.QuadraticBezierCurve3(base, bend, tip);
+  const side = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+  addFeather(buf, rand, (a, across, h) => {
+    const T = curve.getTangent(a);
+    side.crossVectors(facing, T).normalize();
+    normal.crossVectors(T, side);
+    return curve.getPoint(a).addScaledVector(side, across * width).addScaledVector(normal, h);
+  }, { width, color, tipColor, arcAt: () => arc, lift: 0.4 });
+}
+
+// A curved, tapering tine, claw or tooth, flattened in depth by `squash`.
+export function spike(buf, { base, bend, tip, radius, from, to, squash = 1, radial = 10, steps = 14, arc = 0 }) {
   const curve = new THREE.QuadraticBezierCurve3(base, bend, tip);
   const first = buf.count;
   const color = new THREE.Color();
@@ -257,8 +272,7 @@ export function spike(buf, { base, bend, tip, radius, from, to, squash = 1, ring
     const T = curve.getTangent(t);
     const L = new THREE.Vector3(0, 0, 1).addScaledVector(T, -T.z).normalize();
     const N = L.clone().cross(T);
-    const ridge = 1 + rings * Math.max(0, Math.sin(t * 40)) * (1 - t);
-    const r = (radius * (1 - t ** 1.5) + 0.002) * ridge;
+    const r = radius * (1 - t ** 1.5) + 0.002;
     color.copy(from).lerp(to, t ** 1.6);
     for (let j = 0; j <= radial; j++) {
       const a = (j / radial) * Math.PI * 2;

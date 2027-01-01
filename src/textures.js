@@ -1,7 +1,7 @@
 // Every texture is painted when the page loads, so nothing has to be downloaded.
 import * as THREE from 'three';
 
-const { lerp, smoothstep } = THREE.MathUtils;
+const { clamp, lerp, smoothstep } = THREE.MathUtils;
 
 export function random(seed) {
   let a = seed >>> 0;
@@ -69,12 +69,35 @@ function toTexture(canvas, isColor, repeat) {
   return texture;
 }
 
+// Colour and opacity (rgb[3]) as raw bytes. A canvas would lose the colour of its
+// see-through pixels, which would then bleed dark into the edges.
+function cutoutTexture(width, height, fill) {
+  const data = new Uint8Array(width * height * 4);
+  const rgba = [0, 0, 0, 1];
+  for (let y = 0; y < height; y++) {
+    // Rows run bottom up, to match a canvas texture, which is flipped on upload.
+    for (let x = 0, i = (height - 1 - y) * width * 4; x < width; x++, i += 4) {
+      fill(x, y, rgba);
+      for (let k = 0; k < 4; k++) data[i + k] = clamp(rgba[k], 0, 1) * 255;
+    }
+  }
+  const texture = new THREE.DataTexture(data, width, height);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 // Paints a colour map and, from the heights `shade` returns, a normal map.
-export function surface(width, height, bumpiness, shade, { repeat = false } = {}) {
+export function surface(width, height, bumpiness, shade, { repeat = false, cutout = false } = {}) {
   const heights = new Float32Array(width * height);
-  const color = paint(width, height, (x, y, rgb) => {
+  const fill = (x, y, rgb) => {
     heights[y * width + x] = shade(x, y, rgb);
-  });
+  };
+  const map = cutout ? cutoutTexture(width, height, fill) : toTexture(paint(width, height, fill), true, repeat);
   const at = (x, y) => heights[((y + height) % height) * width + ((x + width) % width)];
   const normal = paint(width, height, (x, y, rgb) => {
     const dx = (at(x + 1, y) - at(x - 1, y)) * bumpiness;
@@ -84,7 +107,7 @@ export function surface(width, height, bumpiness, shade, { repeat = false } = {}
     rgb[1] = 0.5 + (0.5 * dy) / length;
     rgb[2] = 0.5 + 0.5 / length;
   });
-  return { map: toTexture(color, true, repeat), normalMap: toTexture(normal, false, repeat) };
+  return { map, normalMap: toTexture(normal, false, repeat) };
 }
 
 const gray = (rgb, g, warmth = 0.02) => {
@@ -93,75 +116,66 @@ const gray = (rgb, g, warmth = 0.02) => {
   rgb[2] = g * (1 - warmth * 1.6);
 };
 
-// Half-width of a scale (fraction of its width) from base (a=0) to tip (a=1).
-export const scaleOutline = (a) => (a < 0.35 ? 0.5 : 0.5 * Math.max(0, 1 - ((a - 0.35) / 0.65) ** 2) ** 0.6);
-
-// Four scale variants side by side: keel, growth rings, pits and a worn rim.
-export function scaleMaps() {
-  const size = 128;
-  const blotch = fractal(3, 16, 4);
-  const grit = fractal(4, 64, 3);
-  return surface(size * 4, size, 0.75, (x, y, rgb) => {
-    const a = y / size;
-    const c = ((x % size) / size - 0.5) * 2;
-    const big = blotch(x / (size * 4), y / (size * 4));
-    const small = grit(x / (size * 4), y / (size * 4));
-    const keel = Math.exp(-((c / 0.12) ** 2)) * smoothstep(a, 0, 0.35) * (1 - smoothstep(a, 0.75, 1));
-    const d = Math.hypot(c, (a - 0.2) / 0.8);
-    const rings = (0.5 + 0.5 * Math.sin(d * 24 + big * 9)) * smoothstep(d, 0.35, 0.8);
-    const pit = Math.max(0, small - 0.66);
-    const edge = Math.abs(c / 2) / Math.max(scaleOutline(a), 0.01);
-    const rim = Math.max(smoothstep(edge, 0.72, 1), smoothstep(a, 0.9, 1));
-    gray(rgb, (0.86 + (big - 0.5) * 0.6 + (small - 0.5) * 0.35 - pit * 0.9) * (1 - 0.3 * rim) + keel * 0.12);
-    return keel * 2.6 + rings * 0.9 + small * 2 + big * 2 - pit * 5;
-  });
+// Four feathers side by side: a shaft down the middle, barbs slanting off it to a
+// frayed, rounded point, and notches where the barbs have parted.
+export function featherMaps() {
+  const width = 128;
+  const height = 256;
+  const ruffle = fractal(65, 32, 3);
+  const blotch = fractal(66, 8, 4);
+  const fray = fractal(67, 32, 3);
+  return surface(width * 4, height, 0.5, (x, y, rgb) => {
+    const a = y / height;
+    const variant = Math.floor(x / width);
+    const c = (x % width) / width - 0.5;
+    const noise = ruffle(x / (width * 4), y / height);
+    const big = blotch(x / (width * 4), y / height);
+    // Whatever depends on `slant` runs along a barb.
+    const slant = a - Math.abs(c) * 0.9 + (noise - 0.5) * 0.04;
+    const barb = 0.5 + 0.5 * Math.sin(slant * 165 + variant * 2);
+    const shaft = Math.exp(-((c / 0.022) ** 2)) * (1 - smoothstep(a, 0.6, 0.92));
+    const half = a < 0.45
+      ? lerp(0.1, 0.48, smoothstep(a, 0, 0.36))
+      : 0.48 * Math.sqrt(Math.max(0, 1 - ((a - 0.45) / 0.54) ** 2));
+    const tuft = fray(variant / 4 + (c < 0 ? 0.05 : 0.15), slant * 1.4);
+    const parted = smoothstep(tuft, 0.6, 0.68) * smoothstep(Math.abs(c), half * 0.35, half * 0.7);
+    const edge = half * (0.86 + 0.28 * tuft) - Math.abs(c);
+    const rim = smoothstep(Math.abs(c), half * 0.55, half);
+    gray(rgb, 0.8 + (barb - 0.5) * 0.34 + (big - 0.5) * 0.24 + (noise - 0.5) * 0.14 + shaft * 0.22 + rim * 0.1);
+    rgb[3] = (edge * 30 + 0.5) * (1 - parted);
+    return barb * 1.3 + shaft * 3 + noise;
+  }, { cutout: true });
 }
 
-// Pebbled hide: a tiling field of tiny rounded cells.
-export function skinMaps() {
-  const size = 256;
-  const n = 18;
-  const rand = random(9);
-  const seeds = Array.from({ length: n * n }, () => [rand(), rand()]);
-  const grit = fractal(10, 32, 3);
-  return surface(size, size, 0.6, (x, y, rgb) => {
-    const u = (x / size) * n;
-    const v = (y / size) * n;
-    const i = Math.floor(u);
-    const j = Math.floor(v);
-    let near = 9;
-    let next = 9;
-    for (let dj = -1; dj <= 1; dj++) {
-      for (let di = -1; di <= 1; di++) {
-        const [px, py] = seeds[((j + dj + n) % n) * n + ((i + di + n) % n)];
-        const d = Math.hypot(i + di + px - u, j + dj + py - v);
-        if (d < near) [near, next] = [d, near];
-        else if (d < next) next = d;
-      }
-    }
-    const bump = smoothstep(next - near, 0, 0.3);
-    const noise = grit(x / size, y / size);
-    gray(rgb, 0.68 + 0.26 * bump + (noise - 0.5) * 0.35);
-    return bump * 3 - near * 1.2 + noise * 1.5;
+// Soft down under the feathers.
+export function downMaps() {
+  const blotch = fractal(63, 16, 4);
+  const grit = fractal(64, 64, 3);
+  return surface(256, 256, 0.6, (x, y, rgb) => {
+    const big = blotch(x / 256, y / 256);
+    const small = grit(x / 256, y / 256);
+    gray(rgb, 0.74 + (big - 0.5) * 0.45 + (small - 0.5) * 0.4);
+    return big * 2 + small * 2;
   }, { repeat: true });
 }
 
-// A wide belly plate with growth lines that follow its free edge.
-export function plateMaps() {
-  const blotch = fractal(12, 8, 4);
-  const grit = fractal(13, 64, 3);
-  return surface(256, 64, 0.8, (x, y, rgb) => {
-    const a = y / 64;
-    const big = blotch(x / 256, y / 256);
-    const small = grit(x / 256, y / 256);
-    const lines = (0.5 + 0.5 * Math.sin(a * 34 + big * 14)) * smoothstep(a, 0.25, 0.9);
-    const shade = lerp(0.6, 1, smoothstep(a, 0, 0.45)) * (1 - 0.2 * smoothstep(a, 0.88, 1));
-    gray(rgb, (0.9 + (big - 0.5) * 0.55 + (small - 0.5) * 0.25) * shade, 0.03);
-    return lines * 1.1 + small * 1.6 + big * 3;
-  });
+// Antler bone: grooves and small pearls of rough bone.
+export function antlerMaps() {
+  const grooves = fractal(61, 8, 3);
+  const grit = fractal(62, 64, 3);
+  const maps = surface(256, 128, 1.4, (x, y, rgb) => {
+    const g = grooves(x / 1024, y / 128);
+    const fine = grit(x / 256, y / 128);
+    gray(rgb, 0.82 + (g - 0.5) * 0.55 + (fine - 0.5) * 0.3, 0.04);
+    return g * 3 + fine * 1.6;
+  }, { repeat: true });
+  // Stretched along the antler, so the grooves run from burr to point.
+  maps.map.repeat.set(0.3, 1);
+  maps.normalMap.repeat.set(0.3, 1);
+  return maps;
 }
 
-// Keratin for horns, claws and teeth: u runs from base to tip, v goes around.
+// Keratin for claws and teeth: u runs from base to tip, v goes around.
 export function hornMaps() {
   const blotch = fractal(15, 8, 4);
   const streak = fractal(16, 32, 3);

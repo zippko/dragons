@@ -2,10 +2,10 @@
 // All [px, py, ...] numbers below are pixel positions in that drawing.
 import * as THREE from 'three';
 import { GAIT, PIVOT, WALK_SPEED, bodyMotion, solveLeg } from './gait.js';
-import { Buffers, PALETTE, PX, Tube, mesh, scaleTube, spike, toX, toY } from './geometry.js';
+import { Buffers, PALETTE, PX, Tube, featherTube, mesh, plume, spike, toX, toY } from './geometry.js';
 import { buildHead } from './head.js';
 import { createRig, unrigged } from './rig.js';
-import { eyeMap, hornMaps, plateMaps, random, scaleMaps, skinMaps } from './textures.js';
+import { antlerMaps, downMaps, eyeMap, featherMaps, hornMaps, random } from './textures.js';
 import { buildWings } from './wings.js';
 
 export { toX, toY };
@@ -25,12 +25,17 @@ const TAIL_RAISE = 0.72; // radians the walking tail lifts to clear the floor
 function makeMaterials() {
   const physical = (params) => new THREE.MeshPhysicalMaterial({ metalness: 0, vertexColors: true, ...params });
   return {
-    scale: physical({
-      ...scaleMaps(), roughness: 0.46, clearcoat: 0.4, clearcoatRoughness: 0.3,
-      side: THREE.DoubleSide,
+    // A soft sheen gives feathers their velvet edge-light.
+    feather: physical({
+      ...featherMaps(), roughness: 0.6, sheen: 0.25, sheenRoughness: 0.45, sheenColor: new THREE.Color(0x6fb84a),
+      specularIntensity: 0.4, // any stronger and the light from behind frosts the back white
+      side: THREE.DoubleSide, alphaTest: 0.5, alphaToCoverage: true,
+      // A feather's edge is partly see-through. Blending it over what lies beneath keeps
+      // the page behind the canvas from showing through as white speckles.
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, premultipliedAlpha: true,
     }),
-    skin: physical({ ...skinMaps(), roughness: 0.6, clearcoat: 0.2, clearcoatRoughness: 0.45 }),
-    plate: physical({ ...plateMaps(), roughness: 0.48, clearcoat: 0.3, clearcoatRoughness: 0.4, side: THREE.DoubleSide }),
+    down: physical({ ...downMaps(), roughness: 0.85 }),
+    antler: physical({ ...antlerMaps(), roughness: 0.68, clearcoat: 0.12 }),
     horn: physical({ ...hornMaps(), roughness: 0.36, clearcoat: 0.6, clearcoatRoughness: 0.25 }),
     eye: new THREE.MeshPhysicalMaterial({
       map: eyeMap(), roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.02, emissive: 0x2a1500,
@@ -39,78 +44,53 @@ function makeMaterials() {
   };
 }
 
-// Is this angle around the body on the underside, within `half` radians?
-const below = (phi, half) => Math.cos(phi - Math.PI) > Math.cos(half);
+// No two feathers are quite the same green.
+const tinted = (color, rand) => color.clone().offsetHSL((rand() - 0.5) * 0.05, 0, 0).multiplyScalar(0.78 + rand() * 0.44);
+const pale = (amount) => (color) => color.clone().lerp(PALETTE.glint, amount);
 
-// Wide belly plates from throat to tail, each overlapping the next.
-function bellyPlates(tube, rand, end) {
+// A low mane of upright feathers from the nape to the end of the tail.
+function mane(tube, rand, end) {
   const buf = new Buffers();
-  const along = [0, 0.4, 0.75, 1, 1];
-  const cols = 12;
-  for (let s = 0.05; s < end;) {
-    const r = tube.frame(s).r;
-    const length = clamp(r * 0.32, 0.065, 0.18);
-    const half = lerp(0.62, 0.86, smoothstep(s, 0.6, 1.8)); // narrower on the throat
-    const colour = PALETTE.belly.clone().multiplyScalar(0.82 + rand() * 0.3);
-    const first = buf.count;
-    along.forEach((a, i) => {
-      const skirt = i === along.length - 1;
-      for (let j = 0; j <= cols; j++) {
-        const w = (j / cols) * 2 - 1;
-        const at = s + a * length * 1.15 * (1 - 0.3 * w ** 4);
-        const side = Math.abs(w) === 1;
-        const lift = skirt || side ? -0.008 : 0.012 + 0.022 * a;
-        const shade = skirt ? 0.55 : lerp(0.66, 1.03, smoothstep(a, 0, 0.5)) * (1 - 0.45 * w * w);
-        buf.vertex(tube.point(at, Math.PI + w * half, lift), w * 0.5 + 0.5, 1 - a, colour, at, shade);
-      }
-    });
-    buf.grid(first, along.length - 1, cols);
-    s += length * 0.78;
-  }
-  return buf;
-}
-
-// A low crest of swept-back spines from the nape to the end of the tail.
-function backSpines(tube, rand, end) {
-  const buf = new Buffers();
-  for (let s = 0.75; s < end;) {
-    const height = lerp(0.25, 0.1, s / tube.length) * (0.85 + rand() * 0.3);
-    const { N, T } = tube.frame(s);
-    const base = tube.point(s, 0, -0.01);
-    spike(buf, {
-      base,
-      bend: base.clone().addScaledVector(N, height * 0.8).addScaledVector(T, height * 0.05),
-      tip: base.clone().addScaledVector(N, height * 1.2).addScaledVector(T, height * 0.75),
-      radius: height * 0.52, squash: 0.28, from: PALETTE.hornBase, to: PALETTE.hornBase.clone().lerp(PALETTE.hornTip, 0.6),
-      radial: 8, steps: 8, arc: s,
-    });
-    s += height * 0.95 + 0.04;
-  }
-  return buf;
-}
-
-// The last joints of the tail are horny segments, as drawn, ending in a point.
-function tailTip(tube, start) {
-  const buf = new Buffers();
-  const segments = 5;
-  const length = (tube.length - start) / segments;
-  for (let k = 0; k < segments; k++) {
-    const colour = PALETTE.hornBase.clone().lerp(PALETTE.hornTip, 0.1 + (0.6 * k) / (segments - 1));
-    const first = buf.count;
-    for (let i = 0; i <= 5; i++) {
-      for (let j = 0; j <= 28; j++) {
-        const s = start + (k + (i / 5) * 1.12) * length;
-        const lift = [-0.008, 0.016, 0.019, 0.016, 0.01, -0.002][i] * (1 - k * 0.1);
-        buf.vertex(tube.point(s, (j / 28) * Math.PI * 2, lift), i / 5, j / 7, colour, s, i === 0 ? 0.5 : 1);
-      }
+  for (let s = 0.5; s < end;) {
+    const height = lerp(0.29, 0.13, s / tube.length) * (0.75 + rand() * 0.5);
+    const { N, T, B } = tube.frame(s);
+    for (const side of [-1, 1]) {
+      const base = tube.point(s, side * 0.1, -0.01);
+      plume(buf, rand, {
+        base,
+        bend: base.clone().addScaledVector(N, height * 0.75).addScaledVector(T, height * 0.3),
+        tip: base.clone().addScaledVector(N, height * (0.8 + rand() * 0.3)).addScaledVector(T, height * 1.4)
+          .addScaledVector(B, side * (0.02 + rand() * 0.06)),
+        width: height * 0.5, facing: B, arc: s,
+        color: tinted(PALETTE.back, rand), tipColor: PALETTE.glint,
+      });
     }
-    buf.grid(first, 5, 28);
+    s += height * 0.5;
   }
-  const { C, T } = tube.frame(tube.length - 0.05);
-  spike(buf, {
-    base: C, bend: C.clone().addScaledVector(T, 0.1), tip: C.clone().addScaledVector(T, 0.22),
-    radius: 0.055, from: PALETTE.hornTip, to: PALETTE.clawTip, arc: tube.length,
-  });
+  return buf;
+}
+
+// The tail ends in a tuft of long feathers.
+function tailTuft(tube, rand) {
+  const buf = new Buffers();
+  // [distance from the tip, feathers around, length, width, flare]
+  for (const [back, count, length, width, flare] of [[0.55, 7, 0.36, 0.1, 0.05], [0.3, 7, 0.48, 0.12, 0.09], [0.08, 8, 0.6, 0.12, 0.15]]) {
+    const s = tube.length - back;
+    const { N, T, B } = tube.frame(s);
+    for (let k = 0; k < count; k++) {
+      const phi = ((k + rand() * 0.4) / count) * Math.PI * 2;
+      const out = N.clone().multiplyScalar(Math.cos(phi)).addScaledVector(B, Math.sin(phi));
+      const base = tube.point(s, phi, -0.01);
+      const reach = length * (0.85 + rand() * 0.3);
+      plume(buf, rand, {
+        base,
+        bend: base.clone().addScaledVector(T, reach * 0.5).addScaledVector(out, flare * 0.9),
+        tip: base.clone().addScaledVector(T, reach).addScaledVector(out, flare),
+        width, facing: out, arc: s,
+        color: tinted(PALETTE.flank, rand), tipColor: PALETTE.glint,
+      });
+    }
+  }
   return buf;
 }
 
@@ -136,7 +116,7 @@ export async function createDragon() {
   const shoulder = sAt(264);
   const hips = sAt(456);
   const tailStart = sAt(500);
-  const tipStart = spine.length - 0.68; // where the horny tail tip begins
+  const tipStart = spine.length - 0.68; // where the tail tuft takes over
   const bump = (s, at, width) => Math.exp(-(((s - at) / width) ** 2));
   // Muscle over shoulders and hips, a deep chest and a slight ridge on the back.
   spine.swell = (s, phi) => {
@@ -148,39 +128,34 @@ export async function createDragon() {
       + ridge * 0.03 * bump(s, (shoulder + hips) / 2, 1.6);
   };
 
-  // Darker saddle bands run down the back; the flanks and underside are paler.
+  // Darker bands run across the back; the underside fades to a pale lime.
   const hide = (s, phi) => {
     const up = Math.cos(phi);
     const colour = PALETTE.flank.clone();
     if (up > 0) colour.lerp(PALETTE.back, smoothstep(up, 0.1, 0.9));
-    else colour.lerp(PALETTE.under, smoothstep(-up, 0.2, 0.8));
+    else colour.lerp(PALETTE.belly, smoothstep(-up, 0.25, 0.9));
     const band = smoothstep(Math.sin(s * 6.5 + 0.8 * Math.sin(s * 1.9) + up * 0.8), 0.2, 0.8) * smoothstep(up, -0.2, 0.6);
-    return colour.multiplyScalar(1 - 0.45 * band);
+    return colour.multiplyScalar(1 - 0.4 * band);
   };
 
   const rig = createRig(spine, inner);
-  const spineSkin = spine.geometry({
-    radial: 40,
-    color: (s, phi) => hide(s, phi).multiplyScalar(0.7).lerp(PALETTE.hornBase, smoothstep(s, tipStart - 0.15, tipStart)),
-  });
-  const spineScales = scaleTube(spine, rand, new Buffers(), {
-    to: tipStart - 0.14,
-    widthAt: (r) => clamp(r * 0.5, 0.085, 0.23),
-    skip: (s, phi) => (below(phi, lerp(0.52, 0.76, smoothstep(s, 0.6, 1.8))) && s > 0)
-      || rig.legCovers(spine.point(s, phi)),
-    colorAt: (s, phi) => hide(s, phi).multiplyScalar(0.82 + rand() * 0.36),
+  const spineSkin = spine.geometry({ radial: 40, color: (s, phi) => hide(s, phi).multiplyScalar(0.6) });
+  const spineFeathers = featherTube(spine, rand, new Buffers(), {
+    widthAt: (r) => clamp(r * 0.36, 0.08, 0.17),
+    skip: (s, phi) => rig.legCovers(spine.point(s, phi)),
+    colorAt: (s, phi) => tinted(hide(s, phi), rand),
+    tipAt: pale(0.3),
   });
   const joined = (name, buf, material) => {
     rig.conform(buf.positions);
     return { buf, mesh: rig.skin(buf.geometry(), material, inner, name) };
   };
   const tail = [
-    joined('Body and tail', spineSkin, materials.skin),
-    joined('Body scales', spineScales, materials.scale),
-    joined('Belly plates', bellyPlates(spine, rand, tipStart), materials.plate),
+    joined('Body and tail', spineSkin, materials.down),
+    joined('Body feathers', spineFeathers, materials.feather),
     ...[
-      ['Back spines', backSpines(spine, rand, tipStart - 0.05), materials.horn],
-      ['Tail tip', tailTip(spine, tipStart), materials.horn],
+      ['Mane', mane(spine, rand, tipStart), materials.feather],
+      ['Tail tuft', tailTuft(spine, rand), materials.feather],
     ].map(([name, buf, material]) => ({ buf, mesh: mesh(buf.geometry(), material, inner, name) })),
   ];
   for (const part of tail) {
@@ -189,18 +164,13 @@ export async function createDragon() {
     part.mesh.frustumCulled = false;
   }
 
-  // Legs: hide and scales bend with the skeleton; toes and claws ride on bones.
+  // Legs: down and feathers bend with the skeleton; toes and claws ride on bones.
   for (const leg of rig.legs) {
     const { tube, bones } = leg;
     const [, , hock, paw] = leg.joints;
     const toeHide = new Buffers();
-    const toeScales = new Buffers();
+    const toeFeathers = new Buffers();
     const claws = new Buffers();
-    const append = (target, source) => {
-      const offset = target.count;
-      for (const key of ['positions', 'uvs', 'colors', 'arc']) for (const value of source[key]) target[key].push(value);
-      for (const i of source.indices) target.indices.push(i + offset);
-    };
     // Rigid parts: built in place, then hung from a bone at `joint`.
     const hang = (buf, material, bone, joint, name) => {
       const geometry = buf.geometry();
@@ -210,29 +180,29 @@ export async function createDragon() {
 
     const outer = Math.sign(leg.points[0][3]);
     const limb = (s, phi) => PALETTE.flank.clone().lerp(PALETTE.back, smoothstep(Math.sin(phi) * outer, -0.2, 0.8) * (1 - (0.5 * s) / tube.length));
-    const under = tube.geometry({ radial: 20, step: 0.085, color: (s, phi) => limb(s, phi).multiplyScalar(0.7) });
-    const scales = scaleTube(tube, rand, new Buffers(), {
+    const under = tube.geometry({ radial: 20, step: 0.085, color: (s, phi) => limb(s, phi).multiplyScalar(0.6) });
+    const feathers = featherTube(tube, rand, new Buffers(), {
       to: tube.length + tube.samples.at(-1).r * 0.35,
-      widthAt: (r) => clamp(r * 0.58, 0.095, 0.18),
+      widthAt: (r) => clamp(r * 0.46, 0.075, 0.14),
       skip: (s, phi) => rig.covered(tube.point(s, phi), leg),
-      colorAt: (s, phi) => limb(s, phi).multiplyScalar(0.82 + rand() * 0.36),
+      colorAt: (s, phi) => tinted(limb(s, phi), rand),
+      tipAt: pale(0.22),
       lift: 0.8,
-      coarse: true,
     });
-    rig.conform(under.positions, leg, 0.012); // just under the body's hide
-    rig.conform(scales.positions, leg);
-    rig.skin(under.geometry(), materials.skin, inner, `${leg.name} hide`, leg);
-    rig.skin(scales.geometry(), materials.scale, inner, `${leg.name} scales`, leg);
+    rig.conform(under.positions, leg, 0.012); // just under the body's down
+    rig.conform(feathers.positions, leg);
+    rig.skin(under.geometry(), materials.down, inner, `${leg.name} hide`, leg);
+    rig.skin(feathers.geometry(), materials.feather, inner, `${leg.name} feathers`, leg);
 
     const offset = (x, y, dz) => paw.clone().add(new THREE.Vector3(x, y, dz));
     for (const k of [-1, 0, 1]) {
       const reach = k === 0 ? 1.15 : 1;
       const points = [offset(0, -0.04, k * 0.08), offset(-0.2 * reach, -0.08, k * 0.16), offset(-0.34 * reach, -0.15, k * 0.21)];
       const toe = new Tube(new THREE.CatmullRomCurve3(points), (t) => lerp(0.1, 0.055, t) * (1 + 0.14 * bump(t, 0.55, 0.14)), { steps: 16 });
-      append(toeHide, toe.geometry({ radial: 10, step: 0.06, color: () => PALETTE.flank.clone().multiplyScalar(0.8) }));
-      scaleTube(toe, rand, toeScales, {
-        from: 0.02, to: toe.length - 0.03, widthAt: () => 0.092,
-        colorAt: () => PALETTE.flank.clone().multiplyScalar(0.85 + rand() * 0.3), lift: 0.6, coarse: true,
+      toeHide.append(toe.geometry({ radial: 10, step: 0.06, color: () => PALETTE.flank.clone().multiplyScalar(0.65) }));
+      featherTube(toe, rand, toeFeathers, {
+        from: 0, to: toe.length - 0.12, widthAt: () => 0.075, long: 2,
+        colorAt: () => tinted(PALETTE.flank, rand), tipAt: pale(0.22), lift: 0.5,
       });
       const tip = points[2];
       spike(claws, {
@@ -241,8 +211,8 @@ export async function createDragon() {
         radius: 0.056, squash: 0.65, from: PALETTE.claw, to: PALETTE.clawTip,
       });
     }
-    hang(toeHide, materials.skin, bones[3], paw, 'toes');
-    hang(toeScales, materials.scale, bones[3], paw, 'toe scales');
+    hang(toeHide, materials.down, bones[3], paw, 'toes');
+    hang(toeFeathers, materials.feather, bones[3], paw, 'toe feathers');
     hang(claws, materials.horn, bones[3], paw, 'claws');
 
     const dewclaw = new Buffers();
@@ -351,7 +321,10 @@ export async function createDragon() {
 
   for (const leg of rig.legs) leg.home = leg.bones[0].position.clone();
   update(0, 'pose');
-  root.traverse((o) => o.geometry?.computeBoundingSphere());
+  root.traverse((o) => {
+    o.geometry?.computeBoundingSphere();
+    if (o.material === materials.feather) o.renderOrder = 1; // after the solid parts they blend over
+  });
 
   return {
     object: root,

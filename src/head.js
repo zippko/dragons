@@ -1,6 +1,6 @@
-// The head: a sculpted skull with scales, lidded eyes, teeth, horns and crest.
+// The head: a sculpted, feathered skull with lidded eyes, teeth, antlers and crest.
 import * as THREE from 'three';
-import { Buffers, PALETTE, PX, addScale, mesh, spike, toX, toY } from './geometry.js';
+import { Buffers, PALETTE, PX, Tube, addFeather, mesh, plume, spike, toX, toY } from './geometry.js';
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 
@@ -103,85 +103,58 @@ function skull() {
   return buf.geometry();
 }
 
-function scales(rand) {
+function feathers(rand) {
   const buf = new Buffers();
-  let row = 0;
   const steps = 72;
   const step = (Math.PI * 2) / steps;
-  for (let px = 100; px < 250; row++) {
-    // Tiny on the muzzle, larger towards the back of the skull.
-    const width = lerp(0.058, 0.125, smoothstep(px, 112, 205));
-    const ring = Array.from({ length: steps + 1 }, (_, i) => headPoint(px + width * 55, i * step));
+  // Eyes, lips and nostrils stay bare.
+  const bare = (px, phi) => {
+    const p = headPoint(px, phi);
+    const py = 838 - p.y / PX;
+    return (Math.abs(p.z) > 0.12 && ((px - 175) / 30) ** 2 + ((py - 491) / 18) ** 2 < 1)
+      || (px < 202 && Math.abs(py - mouthAt(px)) < 5)
+      || ((px - 113) / 9) ** 2 + ((py - 498) / 8) ** 2 < 1;
+  };
+  for (let px = 101, row = 0; px < 250; row++) {
+    // Fine, narrow feathers on the muzzle, fuller ones towards the back of the skull.
+    const width = lerp(0.04, 0.085, smoothstep(px, 112, 215));
+    const ring = Array.from({ length: steps + 1 }, (_, i) => headPoint(px + width * 100, i * step));
     const reach = [0];
     for (let i = 1; i <= steps; i++) reach.push(reach[i - 1] + ring[i].distanceTo(ring[i - 1]));
-    const count = Math.max(5, Math.round(reach[steps] / (width * 0.8)));
+    const count = Math.max(5, Math.round(reach[steps] / (width * 0.65)));
     for (let j = 0; j < count; j++) {
-      const along = (((j + (row % 2) * 0.5 + (rand() - 0.5) * 0.24) / count) % 1 + 1) % 1 * reach[steps];
+      const along = (((j + (row % 2) * 0.5 + (rand() - 0.5) * 0.3) / count) % 1 + 1) % 1 * reach[steps];
       let k = 1;
       while (k < steps && reach[k] < along) k++;
       const perRadian = (reach[k] - reach[k - 1]) / step;
       const phi = (k - 1) * step + (along - reach[k - 1]) / (perRadian || 1);
-      // Bigger plates along the top of the muzzle and over the brow.
-      const plate = Math.sin(phi) > 0.8 && px > 118 && px < 205 ? 1.3 : 1;
-      const w = width * plate * (0.85 + rand() * 0.3);
-      const cx = px + w * 55;
-      const centre = headPoint(cx, phi);
-      const py = 838 - centre.y / PX;
-      // Leave the eyes, lips and nostrils uncovered.
-      const eye = Math.abs(centre.z) > 0.12 && ((cx - 175) / 32) ** 2 + ((py - 491) / 19) ** 2 < 1;
-      const lip = cx < 202 && Math.abs(py - mouthAt(cx)) < 6;
-      const nostril = ((cx - 113) / 9) ** 2 + ((py - 498) / 8) ** 2 < 1;
-      if (eye || lip || nostril) continue;
+      const w = width * (0.85 + rand() * 0.3);
+      const from = px + (rand() - 0.5) * width * 30;
+      // In drawing pixels. A feather stops short of anything that stays bare.
+      let length = w * lerp(270, 300, smoothstep(px, 150, 240));
+      for (let a = 0; a <= 1; a += 0.125) {
+        if (!bare(from + a * length, phi)) continue;
+        length *= Math.max(0, a - 0.125);
+        break;
+      }
+      if (length < w * 90) continue;
       const r = Math.max(0.07, perRadian);
-      addScale(buf, rand, (a, across, h) => headPoint(px + a * w * 108, phi - (across * w) / r, h * 0.8), {
-        width: w, color: headColour(cx, py, phi).multiplyScalar(0.82 + rand() * 0.4), lift: 0.7, keel: 0.7, coarse: true,
+      const middle = from + length / 2;
+      const color = headColour(middle, 838 - headPoint(middle, phi).y / PX, phi).multiplyScalar(0.88 + rand() * 0.26);
+      addFeather(buf, rand, (a, across, h) => headPoint(from + a * length, phi - (across * w) / r, h * 0.8), {
+        width: w, color, tipColor: color.clone().lerp(PALETTE.glint, 0.15), lift: 0.6,
       });
     }
-    px += width * 52;
+    px += width * 70;
   }
   return buf.geometry();
 }
 
-// Teeth, horns, crest and spikes all go into one keratin mesh.
-function keratin() {
+// Teeth showing over the lips.
+function teeth() {
   const buf = new Buffers();
-  const at = (px, py, z) => new THREE.Vector3(toX(px), toY(py), z);
-  const horn = { from: PALETTE.hornBase, to: PALETTE.hornTip };
-
-  // The tall tuft of the crest, as drawn.
-  const tuft = [
-    [[186, 440], [204, 350], 11, 0], [[176, 440], [187, 367], 9, 0.08], [[167, 442], [172, 387], 9, -0.08],
-    [[195, 442], [212, 388], 8, -0.1], [[160, 446], [154, 415], 6, 0.07], [[202, 447], [224, 411], 7, 0.11],
-    [[181, 438], [196, 378], 7, -0.03],
-  ];
-  for (const [[bx, by], [tx, ty], radius, z] of tuft) {
-    const base = at(bx, by, z);
-    const tip = at(tx, ty, z * 1.7);
-    const bend = base.clone().lerp(tip, 0.55).add(new THREE.Vector3(-0.07, 0.02, 0));
-    spike(buf, { base, bend, tip, radius: radius * PX, squash: 0.45, rings: 0.05, steps: 24, ...horn });
-  }
-
   for (const side of [1, -1]) {
-    // A long ridged horn sweeping back from behind each eye.
-    spike(buf, {
-      base: at(210, 456, side * 0.24), bend: at(230, 414, side * 0.34), tip: at(258, 392, side * 0.44),
-      radius: 0.14, squash: 0.75, rings: 0.09, steps: 48, radial: 14, ...horn,
-    });
-    // Cheek spikes behind the jaw.
-    for (const [px, py, dx, dy, radius] of [[220, 529, 0.34, -0.12, 0.052], [231, 512, 0.37, -0.04, 0.064], [232, 493, 0.3, 0.07, 0.048]]) {
-      const base = headSide(px, py, side, -0.03);
-      const tip = base.clone().add(new THREE.Vector3(dx, dy, side * 0.11));
-      const bend = base.clone().lerp(tip, 0.5).add(new THREE.Vector3(0, -0.03, side * 0.05));
-      spike(buf, { base, bend, tip, radius, squash: 0.6, rings: 0.05, ...horn });
-    }
-    // Small points along the brow.
-    for (const [px, py] of [[164, 464], [182, 461], [199, 466]]) {
-      const base = headSide(px, py, side, -0.01);
-      const tip = base.clone().add(new THREE.Vector3(0.14, 0.085, side * 0.05));
-      const bend = base.clone().add(new THREE.Vector3(0.03, 0.06, side * 0.03));
-      spike(buf, { base, bend, tip, radius: 0.034, squash: 0.7, ...horn });
-    }
-    // Teeth showing over the lips: [px, length, radius]; the first is the fang.
+    // [px, length, radius]; the first is the fang.
     for (const [px, length, radius] of [[104, 0.17, 0.03], [113, 0.07, 0.017], [122, 0.052, 0.015], [131, 0.075, 0.018], [141, 0.048, 0.014], [151, 0.062, 0.015], [161, 0.04, 0.012], [171, 0.032, 0.011]]) {
       const base = headSide(px, mouthAt(px) - 3, side, 0.004);
       const tip = base.clone().add(new THREE.Vector3(0.012, -length, side * 0.014));
@@ -193,6 +166,81 @@ function keratin() {
       const tip = base.clone().add(new THREE.Vector3(0, length, side * 0.012));
       const bend = base.clone().add(new THREE.Vector3(-0.008, length * 0.55, side * 0.016));
       spike(buf, { base, bend, tip, radius: 0.012, from: PALETTE.toothRoot, to: PALETTE.tooth, radial: 8, steps: 6 });
+    }
+  }
+  return buf.geometry();
+}
+
+// Deer antlers: a beam rising from behind each eye and sweeping back, with tines.
+// [px, py, z] in the drawing's pixels; z is mirrored for the far side.
+const BEAM = [[196, 452, 0.16], [212, 414, 0.27], [238, 384, 0.4], [258, 350, 0.5], [262, 318, 0.57], [251, 290, 0.6]];
+// [how far along the beam, bend, point, radius]
+const TINES = [
+  [0.22, [180, 418, 0.32], [162, 374, 0.38], 0.052],
+  [0.47, [222, 356, 0.46], [212, 308, 0.56], 0.047],
+  [0.67, [292, 348, 0.6], [314, 310, 0.7], 0.043],
+  [0.84, [282, 310, 0.58], [296, 276, 0.64], 0.035],
+];
+
+function antlers() {
+  const buf = new Buffers();
+  const bone = (t) => PALETTE.antlerBase.clone().lerp(PALETTE.antlerTip, smoothstep(t, 0.3, 1));
+  for (const side of [1, -1]) {
+    const at = ([px, py, z]) => new THREE.Vector3(toX(px), toY(py), side * z);
+    const curve = new THREE.CatmullRomCurve3(BEAM.map(at), false, 'centripetal');
+    const beam = new Tube(curve, (t) => lerp(0.092, 0.022, t), { steps: 80 });
+    // A knobbly burr where it leaves the skull.
+    beam.swell = (s, phi) => Math.exp(-(((s - 0.26) / 0.035) ** 2)) * (0.036 + 0.014 * Math.sin(phi * 11));
+    buf.append(beam.geometry({ radial: 14, step: 0.035, color: (s) => bone(clamp(s / beam.length, 0, 1)) }));
+    for (const [t, bend, tip, radius] of TINES) {
+      spike(buf, {
+        base: curve.getPointAt(t), bend: at(bend), tip: at(tip), radius,
+        from: bone(t), to: PALETTE.antlerTip, radial: 10, steps: 16,
+      });
+    }
+  }
+  return buf.geometry();
+}
+
+// Long feathers: a crest between the antlers, a ruff behind the jaw and brows.
+function plumage(rand) {
+  const buf = new Buffers();
+  const at = (px, py, z) => new THREE.Vector3(toX(px), toY(py), z);
+  const add = (base, bend, tip, width, facing, from) => {
+    const color = from.clone().multiplyScalar(0.8 + rand() * 0.45);
+    plume(buf, rand, { base, bend, tip, width, facing: facing.normalize(), color, tipColor: PALETTE.glint });
+  };
+  // [base, bend, point, how far to one side]
+  for (const [[bx, by], [mx, my], [tx, ty], z] of [
+    [[176, 438], [184, 408], [214, 388], 0],
+    [[186, 438], [202, 398], [242, 382], 0.02],
+    [[198, 436], [226, 398], [272, 388], 0.08], [[198, 436], [226, 398], [272, 388], -0.08],
+    [[212, 438], [244, 410], [292, 410], 0.04], [[212, 438], [244, 412], [288, 418], -0.04],
+    [[226, 446], [258, 428], [300, 438], 0.11], [[226, 446], [258, 428], [300, 438], -0.11],
+  ]) {
+    add(at(bx, by, z * 0.6), at(mx, my, z), at(tx, ty, z * 1.7), 0.12,
+      new THREE.Vector3(0, 0.3 * Math.sign(z), 1), PALETTE.back);
+  }
+  for (const side of [1, -1]) {
+    for (const [px, py, dx, dy, width] of [[214, 536, 0.44, -0.17, 0.11], [226, 520, 0.54, -0.07, 0.13], [233, 502, 0.56, 0.04, 0.12], [230, 484, 0.46, 0.13, 0.1]]) {
+      const base = headSide(px, py, side, -0.02);
+      const tip = base.clone().add(new THREE.Vector3(dx, dy, side * 0.14));
+      const bend = base.clone().lerp(tip, 0.5).add(new THREE.Vector3(0, -0.02, side * 0.07));
+      add(base, bend, tip, width, new THREE.Vector3(0, 0.15, side), PALETTE.flank);
+      // Shorter ones in between, so the ruff looks soft rather than a fan of leaves.
+      for (const shift of [-1, 1]) {
+        const reach = 0.5 + rand() * 0.2;
+        const end = base.clone().lerp(tip, reach).add(new THREE.Vector3(0, shift * (0.05 + rand() * 0.04), side * 0.03));
+        add(base, base.clone().lerp(end, 0.5).add(new THREE.Vector3(0, -0.01, side * 0.05)), end,
+          width * 0.85, new THREE.Vector3(0, 0.15, side), PALETTE.flank);
+      }
+    }
+    // Brows, swept up and back over the eye.
+    for (const [px, py, width] of [[166, 463, 0.06], [180, 459, 0.075], [195, 462, 0.075]]) {
+      const base = headSide(px, py, side, -0.005);
+      const tip = base.clone().add(new THREE.Vector3(0.3, 0.12, side * 0.06));
+      const bend = base.clone().add(new THREE.Vector3(0.1, 0.09, side * 0.05));
+      add(base, bend, tip, width, new THREE.Vector3(0, 0.4, side), PALETTE.flank);
     }
   }
   return buf.geometry();
@@ -227,7 +275,7 @@ function eye(side, materials, parent) {
     }
     buf.grid(0, rows, cols, upper < 0 !== side < 0);
     const geometry = buf.geometry();
-    mesh(geometry, materials.skin, group, upper > 0 ? 'Upper lid' : 'Lower lid');
+    mesh(geometry, materials.down, group, upper > 0 ? 'Upper lid' : 'Lower lid');
 
     return (blink) => {
       const position = geometry.attributes.position;
@@ -262,9 +310,11 @@ function eye(side, materials, parent) {
 // Builds the head in drawing coordinates.
 export function buildHead(materials, rand) {
   const face = new THREE.Group();
-  mesh(skull(), materials.skin, face, 'Skull');
-  mesh(scales(rand), materials.scale, face, 'Head scales');
-  mesh(keratin(), materials.horn, face, 'Horns and teeth');
+  mesh(skull(), materials.down, face, 'Skull');
+  mesh(feathers(rand), materials.feather, face, 'Head feathers');
+  mesh(plumage(rand), materials.feather, face, 'Crest and ruff');
+  mesh(antlers(), materials.antler, face, 'Antlers');
+  mesh(teeth(), materials.horn, face, 'Teeth');
 
   for (const side of [1, -1]) {
     const lip = new THREE.CatmullRomCurve3(
