@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pencil Dragon in 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; color: #29272b;
+    font-family: "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Neue", cursive, sans-serif; }
+  body { background: radial-gradient(ellipse at 50% 40%, #eeece8 0%, #d3cfc8 58%, #a7a29a 100%); }
+  canvas { position: relative; display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  header { position: fixed; top: 14px; left: 18px; pointer-events: none; }
+  h1 { margin: 0; font-size: 22px; }
+  header p { margin: 2px 0 0; font-size: 13px; opacity: .72; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 1.5px solid #3b393d; background: #fbf9f3;
+    border-radius: 255px 14px 225px 14px / 14px 225px 14px 255px; }
+  button:hover { background: #fff; }
+  button:focus-visible { outline: 3px solid #5b6b9a; outline-offset: 2px; }
+  #card { position: fixed; top: 14px; right: 14px; padding: 8px 8px 4px; width: clamp(96px, 16vw, 190px);
+    border-radius: 6px; box-shadow: 0 3px 10px rgba(40, 34, 28, .18); transform: rotate(1.6deg); font-size: 12px; }
+  #card img { display: block; width: 100%; }
+  nav { position: fixed; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom)); display: flex;
+    flex-wrap: wrap; justify-content: center; gap: 8px 18px; padding: 0 10px; pointer-events: none; }
+  nav div { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: auto; }
+  nav button { padding: 7px 15px; font-size: 14px; }
+  nav button[aria-pressed="true"] { background: #353338; color: #f7f5ef; }
+  /* Until the 3D view is running (or where scripts never run, as in the iPhone file preview). */
+  #still { position: fixed; top: 50%; left: 50%; max-width: 92vw; max-height: 62vh; transform: translate(-50%, -50%); }
+  #note { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); margin: 0;
+    padding: 0 24px; text-align: center; font-size: 14px; line-height: 1.45; }
+  body.live #still, body.live #note, body:not(.live) nav, body:not(.live) header p { display: none; }
+  @media (max-width: 560px) { header p { display: none; } h1 { font-size: 17px; }
+    nav button { padding: 6px 11px; font-size: 13px; } }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-label="Interactive 3D model of the dragon drawing"></canvas>
+<img id="still" src="__STILL__" alt="The 3D dragon">
+<header>
+  <h1>Pencil Dragon</h1>
+  <p>Drag to turn &middot; scroll or pinch to zoom &middot; tap the dragon</p>
+</header>
+<button id="card" type="button" title="Line the model up with the drawing">
+  <img src="__THUMB__" alt="The dragon cut out of the original drawing">
+  the drawing
+</button>
+<nav>
+  <div role="group" aria-label="Movement">
+    <button type="button" data-mode="pose">As drawn</button>
+    <button type="button" data-mode="idle">Idle</button>
+    <button type="button" data-mode="walk">Walk</button>
+    <button type="button" data-mode="fly">Fly</button>
+  </div>
+  <div role="group" aria-label="View">
+    <button type="button" id="compare">Drawing view</button>
+    <button type="button" id="spin" aria-pressed="false">Spin</button>
+    <button type="button" id="save">Save .glb</button>
+  </div>
+</nav>
+<p id="note">This is a still picture, because this preview can't run the 3D view.
+  To see the dragon move, open it from a web link or on a computer.</p>
+<script>document.getElementById('note').textContent = 'Waking the dragon\u2026';</script>
+<script>/*__BUNDLE__*/</script>
+</body>
+</html>
