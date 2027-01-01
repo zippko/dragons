@@ -119,8 +119,9 @@ export function createRig(spine, parent) {
     }
   }
 
-  // Is this point of one part covered by the other? Used to drop hidden scales.
-  const legCovers = (p) => nearLeg(p) && pairAt(p.x).some((leg) => leg.distance(p) < body(p) - 0.02);
+  // Is this point of one part covered by the other? Used to drop hidden feathers.
+  // Body feathers stay a little way into a leg, or the top of the hip shows bare.
+  const legCovers = (p) => nearLeg(p) && pairAt(p.x).some((leg) => leg.distance(p) < body(p) - 0.07);
   const covered = (p, own) => body(p) < own.distance(p) - 0.02
     || pairAt(p.x).some((leg) => leg.name !== own.name && leg.distance(p) < own.distance(p) - 0.02);
 

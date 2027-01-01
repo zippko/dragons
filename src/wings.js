@@ -1,7 +1,7 @@
-// Bat-like wings: an arm, four fingers and a scalloped, veined membrane. They are
-// built flat over the drawn wing, then bent into 3D every time they move.
+// Wings: an arm, four fingers and a scalloped, veined membrane, feathered on both
+// faces. They are built flat over the drawn wing, then bent into 3D as they move.
 import * as THREE from 'three';
-import { Buffers, PALETTE, mesh, repairNormals, spike, toX, toY } from './geometry.js';
+import { Buffers, PALETTE, PX, Tube, addFeather, featherTube, mesh, repairNormals, spike, toX, toY } from './geometry.js';
 import { fractal, random, surface } from './textures.js';
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
@@ -65,6 +65,10 @@ function panelSampler([a, b, sag]) {
   };
 }
 
+// The skin billows between the bones and creases towards the wrist.
+const billow = (u, v) => 0.11 * Math.sin(Math.PI * u) * Math.sin(Math.PI * Math.min(1, v * 0.92))
+  + 0.014 * Math.sin(u * Math.PI * 7) * v;
+
 function membrane() {
   const buf = new Buffers();
   const ragged = fractal(31, 32, 3);
@@ -85,14 +89,89 @@ function membrane() {
         const free = k < 3 ? 1 : 0; // the last panel's hem is joined to the body
         const nick = free * smoothstep(v, 0.86, 1) * (ragged(u * 0.8 + k * 0.25, 0.5) - 0.5) * Math.sin(Math.PI * u);
         p.lerp(wrist, nick * 0.16);
-        // The skin billows between the bones and creases towards the wrist.
-        const billow = 0.11 * Math.sin(Math.PI * u) * Math.sin(Math.PI * Math.min(1, v * 0.92))
-          + 0.014 * Math.sin(u * Math.PI * 7) * v;
-        buf.vertex(new THREE.Vector3(toX(p.x), toY(p.y), billow), s, t, white);
+        buf.vertex(new THREE.Vector3(toX(p.x), toY(p.y), billow(u, v)), s, t, white);
       }
     }
     buf.grid(first, rows, cols);
   });
+  return buf;
+}
+
+// Rows of feathers over both faces: short coverts by the bones, and longer flight
+// feathers whose points make a ragged hem.
+function wingFeathers() {
+  const buf = new Buffers();
+  const rand = random(51);
+  const shade = (v) => PALETTE.back.clone().lerp(PALETTE.flank, smoothstep(v, 0.1, 0.75)).multiplyScalar(0.8 + rand() * 0.45);
+  for (const face of [1, -1]) {
+    // path(a) is the shaft in drawing pixels, depth(a) how far out of the wing it lies.
+    const lay = (path, depth, width, color) => {
+      addFeather(buf, rand, (a, across, h) => {
+        const p = path(a);
+        const t = path(Math.min(1, a + 0.05)).sub(path(Math.max(0, a - 0.05))).normalize();
+        return new THREE.Vector3(toX(p.x - t.y * across * width), toY(p.y + t.x * across * width), depth(a) + face * h);
+      }, { width: width * PX, color, tipColor: color.clone().lerp(PALETTE.glint, 0.4), lift: 0.4 });
+    };
+
+    for (const panel of PANELS) {
+      const sample = panelSampler(panel);
+      // Past the hem a shaft carries on in a straight line.
+      const at = (u, v) => {
+        if (v <= 1) return sample(u, v);
+        const hem = sample(u, 1);
+        return hem.add(hem.clone().sub(sample(u, 0.95)).multiplyScalar((v - 1) / 0.05));
+      };
+      for (let v = 0.1, row = 0; v < 0.86; row++) {
+        const width = lerp(16, 27, v);
+        const length = width * lerp(2.4, 3.2, v);
+        const speed = sample(0.5, v + 0.02).distanceTo(sample(0.5, v - 0.02)) / 0.04; // pixels per unit of v
+        const count = Math.max(2, Math.round(sample(0, v).distanceTo(sample(1, v)) / (width * 0.6)));
+        for (let j = 0; j < count; j++) {
+          const u = clamp((j + (row % 2) * 0.5 + 0.25 + (rand() - 0.5) * 0.3) / count, 0.08, 0.92);
+          const from = v + (rand() - 0.5) * 0.04;
+          const span = (length * (0.85 + rand() * 0.3)) / speed;
+          lay((a) => at(u, from + a * span), (a) => billow(u, Math.min(1, from + a * span)) + face * 0.018, width, shade(v));
+        }
+        v += (length * 0.36) / speed;
+      }
+      if (panel === PANELS[3]) continue; // its hem lies along the back
+      // Long flight feathers on the hem, their points standing apart.
+      const count = Math.max(4, Math.round(sample(0, 0.9).distanceTo(sample(1, 0.9)) / 19));
+      const speed = sample(0.5, 1).distanceTo(sample(0.5, 0.9)) / 0.1;
+      for (let j = 0; j <= count; j++) {
+        const u = clamp((j + (rand() - 0.5) * 0.3) / count, 0.02, 0.98);
+        const span = (78 + rand() * 30) / speed;
+        const from = 1 - span * 0.66;
+        lay((a) => at(u, from + a * span), (a) => billow(u, Math.min(1, from + a * span)) + face * 0.014, 21, shade(1));
+      }
+    }
+
+    // Coverts over the arm and along the top finger, where the rows begin.
+    for (const [points, thick, from, to, step, width, aim] of [
+      [ARM, [0.095, 0.06], 0.05, 1, 0.062, 19, () => new THREE.Vector2(1, 0.5)],
+      [FINGERS[0], [0.058, 0.012], 0.03, 0.9, 0.048, 17, (along) => along.add(new THREE.Vector2(0, 0.8))],
+    ]) {
+      const bone = curve2(points);
+      for (let t = from; t < to; t += step) {
+        const base = bone.getPoint(t);
+        const way = aim(bone.getTangent(t)).normalize();
+        const length = width * (2.4 + rand() * 0.7);
+        const above = lerp(thick[0], thick[1], t) + 0.012;
+        lay((a) => base.clone().addScaledVector(way, a * length), (a) => face * lerp(above, 0.03, a), width, shade(0.25));
+      }
+    }
+  }
+
+  // Small feathers wrap the bones of the leading edge, so no bare rod shows from the front.
+  for (const [points, from, to, width] of [[ARM, 0.095, 0.06, 0.08], [FINGERS[0], 0.058, 0.008, 0.06]]) {
+    const curve = curve2(points);
+    const path = { getPoint: (t) => { const p = curve.getPoint(t); return new THREE.Vector3(toX(p.x), toY(p.y), 0); } };
+    const tube = new Tube(path, (t) => lerp(from, to, t) * 1.2 + 0.008, { steps: 80 });
+    featherTube(tube, rand, buf, {
+      from: 0, to: tube.length - 0.15, widthAt: () => width, long: 2.8, lift: 0.4,
+      colorAt: () => shade(0.35), tipAt: (color) => color.clone().lerp(PALETTE.glint, 0.3),
+    });
+  }
   return buf;
 }
 
@@ -121,7 +200,8 @@ function bones() {
   };
   bone(ARM, 0.095, 0.06, [0.5, 0.97]);
   bone(FINGERS[0], 0.058, 0.008, [0.3, 0.62]);
-  for (const finger of FINGERS.slice(1)) bone(finger, 0.038, 0.006, [0.34, 0.66]);
+  // Thin enough to stay under the feathers.
+  for (const finger of FINGERS.slice(1)) bone(finger, 0.022, 0.005, [0.34, 0.66]);
   return buf;
 }
 
@@ -245,9 +325,9 @@ function membraneMaps() {
     const blot = mottle(x / width, y / width);
     const fine = grain(x / width, y / width);
     const shade = (0.72 + blot * 0.6 + (fine - 0.5) * 0.3) * (1 - 0.34 * veins) * (1 - 0.12 * crease);
-    rgb[0] = lerp(0.2, 0.3, thin) * shade;
-    rgb[1] = lerp(0.175, 0.19, thin) * shade;
-    rgb[2] = lerp(0.18, 0.18, thin) * shade;
+    rgb[0] = lerp(0.1, 0.17, thin) * shade;
+    rgb[1] = lerp(0.24, 0.37, thin) * shade;
+    rgb[2] = lerp(0.12, 0.13, thin) * shade;
     return veins * 3 + crease * 1.6 + fine * 2.2 + blot * 2;
   });
 }
@@ -258,14 +338,14 @@ function membraneMaterial() {
     ...membraneMaps(), normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.68, specularIntensity: 0.5,
     side: THREE.DoubleSide,
   });
-  // Light from behind shines red through the thin skin.
+  // Light from behind shines green through the thin skin.
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `
       #include <lights_fragment_end>
       #if NUM_DIR_LIGHTS > 0
         for (int i = 0; i < NUM_DIR_LIGHTS; i++) {
           float behind = max(dot(-geometryNormal, directionalLights[i].direction), 0.0);
-          reflectedLight.directDiffuse += behind * directionalLights[i].color * diffuseColor.rgb * vec3(0.55, 0.17, 0.09);
+          reflectedLight.directDiffuse += behind * directionalLights[i].color * diffuseColor.rgb * vec3(0.2, 0.5, 0.12);
         }
       #endif`);
   };
@@ -275,7 +355,8 @@ function membraneMaterial() {
 export function buildWings(materials, parent) {
   const parts = [
     { name: 'membrane', flat: membrane(), material: membraneMaterial() },
-    { name: 'bones', flat: bones(), material: materials.skin },
+    { name: 'feathers', flat: wingFeathers(), material: materials.feather },
+    { name: 'bones', flat: bones(), material: materials.down },
     { name: 'claws', flat: claws(), material: materials.horn },
   ];
   const wings = [];

@@ -18,8 +18,21 @@
   button:hover { background: #fff; }
   button:focus-visible { outline: 3px solid #5b6b9a; outline-offset: 2px; }
   #card { position: fixed; top: 14px; right: 14px; padding: 8px 8px 4px; width: clamp(96px, 16vw, 190px);
-    border-radius: 6px; box-shadow: 0 3px 10px rgba(40, 34, 28, .18); transform: rotate(1.6deg); font-size: 12px; }
+    border-radius: 6px; box-shadow: 0 3px 10px rgba(40, 34, 28, .18); transform: rotate(1.6deg); font-size: 12px;
+    cursor: zoom-in; }
   #card img { display: block; width: 100%; }
+  /* The drawing, enlarged. */
+  #sketch { width: calc(100% - 20px); height: calc(100% - 20px); max-width: none; max-height: none; padding: 0;
+    border: 0; border-radius: 6px; overflow: hidden; color: inherit; background: #fbf9f3; cursor: zoom-in;
+    touch-action: none; user-select: none; -webkit-user-select: none; }
+  #sketch.zoomed { cursor: grab; }
+  #sketch::backdrop { background: rgba(40, 34, 28, .55); }
+  #sketch img { position: absolute; inset: 4%; width: 92%; height: 92%; object-fit: contain; }
+  #sketch form { position: absolute; top: 10px; right: 10px; }
+  #sketch button { width: 40px; height: 40px; font-size: 24px; line-height: 1; }
+  #sketch p { position: absolute; left: 0; right: 0; bottom: 8px; margin: 0; text-align: center; font-size: 13px;
+    opacity: .72; pointer-events: none; }
+  #sketch.zoomed p { display: none; }
   nav { position: fixed; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom)); display: flex;
     flex-wrap: wrap; justify-content: center; gap: 8px 18px; padding: 0 10px; pointer-events: none; }
   nav div { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: auto; }
@@ -41,10 +54,14 @@
   <h1>Pencil Dragon</h1>
   <p>Drag to turn &middot; scroll or pinch to zoom &middot; tap the dragon</p>
 </header>
-<button id="card" type="button" title="Line the model up with the drawing">
-  <img src="__THUMB__" alt="The dragon cut out of the original drawing">
+<button id="card" type="button" title="Look closer at the drawing">
+  <img src="__DRAWING__" alt="The dragon cut out of the original drawing">
   the drawing
 </button>
+<dialog id="sketch" aria-label="The original drawing">
+  <form method="dialog"><button aria-label="Close">&times;</button></form>
+  <p>Scroll or pinch to zoom &middot; drag to move</p>
+</dialog>
 <nav>
   <div role="group" aria-label="Movement">
     <button type="button" data-mode="pose">As drawn</button>

@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { createGround } from './ground.js';
 import { createDragon } from './model.js';
+import { setUpDrawing } from './drawing.js';
 
 const FOV = 26;
 const CENTRE = new THREE.Vector3(0.38, 2.2, 0);
@@ -145,7 +146,6 @@ async function main() {
     flyTo(VIEWS.drawing);
   };
   document.getElementById('compare').addEventListener('click', showDrawing);
-  document.getElementById('card').addEventListener('click', showDrawing);
 
   let exporting = false;
   document.getElementById('save').addEventListener('click', async () => {
@@ -254,6 +254,7 @@ async function main() {
   };
 }
 
+setUpDrawing(); // not part of main, so it works even where the 3D view cannot
 main().catch((error) => {
   console.error(error);
   document.getElementById('note').textContent =
