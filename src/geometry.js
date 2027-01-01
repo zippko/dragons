@@ -13,15 +13,14 @@ export const PALETTE = {
   flank: colour(0x1f7436),
   under: colour(0x47922f),
   belly: colour(0x90ba48),
-  snout: colour(0x2f6a32),
+  snout: colour(0xbcd88c), // the pale tip of the muzzle
+  lid: colour(0xb6d57f), // the light line over each eye and the inside of the ears
   glint: colour(0xa6d64a), // the pale tips of feathers
   ink: colour(0x0b130c),
   antlerBase: colour(0x6a4a2d),
   antlerTip: colour(0xeadfc0),
   claw: colour(0x2a221d),
   clawTip: colour(0xc9bb9c),
-  toothRoot: colour(0xb99f79),
-  tooth: colour(0xeee5d0),
 };
 
 export function mesh(geometry, material, parent, name) {
@@ -205,7 +204,7 @@ const HALF = [0.16, 0.5, 0.5, 0.42, 0.2];
 // One feather with a raised shaft. place(a, across, height) returns the
 // point a of the way from quill to point, `across` widths off the shaft and
 // `height` above whatever it grows from.
-export function addFeather(buf, rand, place, { width, color, tipColor = color, arcAt = () => 0, lift = 1 }) {
+export function addFeather(buf, rand, place, { width, color, tipColor = color, arcAt = () => 0, lift = 1, root = 0.46 }) {
   const variant = Math.floor(rand() * 4);
   const first = buf.count;
   const mixed = new THREE.Color();
@@ -214,7 +213,7 @@ export function addFeather(buf, rand, place, { width, color, tipColor = color, a
     for (const w of [-1, 0, 1]) {
       const across = w * HALF[i];
       const height = width * (0.02 + 0.27 * a * a * lift + (w ? 0 : 0.08 * (1 - a)));
-      const shade = lerp(0.46, 1.08, smoothstep(a, 0, 0.6)) * (w ? 0.86 : 1.05);
+      const shade = lerp(root, 1.08, smoothstep(a, 0, 0.6)) * (w ? 0.86 : 1.05);
       buf.vertex(place(a, across, height), (variant + 0.5 + across) / 4, 1 - a, mixed, arcAt(a), shade);
     }
   });
@@ -261,7 +260,7 @@ export function plume(buf, rand, { base, bend, tip, width, facing, color, tipCol
   }, { width, color, tipColor, arcAt: () => arc, lift: 0.4 });
 }
 
-// A curved, tapering tine, claw or tooth, flattened in depth by `squash`.
+// A curved, tapering tine or claw, flattened in depth by `squash`.
 export function spike(buf, { base, bend, tip, radius, from, to, squash = 1, radial = 10, steps = 14, arc = 0 }) {
   const curve = new THREE.QuadraticBezierCurve3(base, bend, tip);
   const first = buf.count;

@@ -175,7 +175,7 @@ export function antlerMaps() {
   return maps;
 }
 
-// Keratin for claws and teeth: u runs from base to tip, v goes around.
+// Keratin for claws: u runs from base to tip, v goes around.
 export function hornMaps() {
   const blotch = fractal(15, 8, 4);
   const streak = fractal(16, 32, 3);
@@ -188,45 +188,48 @@ export function hornMaps() {
   });
 }
 
-// An amber reptile eye with a slit pupil, centred on the +z side of a sphere.
-export function eyeMap() {
+// The part of the drawing that the eye textures cover, in drawing pixels.
+export const EYE_BOX = { x: 144, y: 468, width: 62, height: 50 };
+
+// A painting in drawing coordinates, 8 canvas pixels to each drawing pixel.
+function eyePainting(background, draw) {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
+  canvas.width = EYE_BOX.width * 8;
+  canvas.height = EYE_BOX.height * 8;
   const ctx = canvas.getContext('2d');
-  const rand = random(21);
-  ctx.fillStyle = '#2a1608';
-  ctx.fillRect(0, 0, 512, 256);
-  // The eyeball is stretched 1.35x sideways, so the iris is painted narrower.
-  ctx.save();
-  ctx.translate(128, 128);
-  ctx.scale(1 / 1.3, 1);
-  const iris = ctx.createRadialGradient(0, 0, 4, 0, 0, 66);
-  iris.addColorStop(0, '#ffe27a');
-  iris.addColorStop(0.45, '#f2a51f');
-  iris.addColorStop(0.82, '#b25a10');
-  iris.addColorStop(1, '#3a1c06');
-  ctx.fillStyle = iris;
-  ctx.beginPath();
-  ctx.arc(0, 0, 66, 0, Math.PI * 2);
-  ctx.fill();
-  for (let i = 0; i < 420; i++) {
-    const angle = rand() * Math.PI * 2;
-    const from = 8 + rand() * 30;
-    const to = from + 8 + rand() * 30;
-    ctx.strokeStyle = rand() < 0.55 ? `rgba(105,45,4,${0.2 + rand() * 0.4})` : `rgba(255,232,150,${0.15 + rand() * 0.4})`;
-    ctx.lineWidth = 0.6 + rand() * 1.4;
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(angle) * from, Math.sin(angle) * from);
-    ctx.lineTo(Math.cos(angle) * Math.min(to, 63), Math.sin(angle) * Math.min(to, 63));
-    ctx.stroke();
-  }
-  ctx.fillStyle = '#050302';
-  ctx.shadowColor = '#050302';
-  ctx.shadowBlur = 5;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 13, 55, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.scale(8, 8);
+  ctx.translate(-EYE_BOX.x, -EYE_BOX.y);
+  draw(ctx);
   return toTexture(canvas, true, false);
+}
+
+const oval = (ctx, x, y, rx, ry, turn = 0) => {
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, turn, 0, Math.PI * 2);
+  ctx.fill();
+};
+
+// The eye as pencilled: dark all over, with a soft light patch towards the nose.
+// The two sparkles glow on their own, so they stay bright from every side.
+export function eyeMaps() {
+  const map = eyePainting('#0d0a09', (ctx) => {
+    const light = ctx.createRadialGradient(163, 499, 1, 166, 497, 13);
+    light.addColorStop(0, '#8d8674');
+    light.addColorStop(0.65, '#55503f');
+    light.addColorStop(1, '#17140f');
+    ctx.fillStyle = light;
+    oval(ctx, 166, 497, 13, 10.5, -0.56);
+    // The pupil covers the back of the patch.
+    ctx.fillStyle = ctx.shadowColor = '#070505';
+    ctx.shadowBlur = 6;
+    oval(ctx, 179, 492, 12, 13.5, -0.4);
+  });
+  const emissiveMap = eyePainting('#000', (ctx) => {
+    ctx.fillStyle = '#fff';
+    oval(ctx, 168, 488.5, 4.2, 3.8, -0.5);
+    oval(ctx, 184, 501, 1.9, 1.9);
+  });
+  return { map, emissiveMap };
 }

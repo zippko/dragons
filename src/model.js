@@ -5,7 +5,7 @@ import { GAIT, PIVOT, WALK_SPEED, bodyMotion, solveLeg } from './gait.js';
 import { Buffers, PALETTE, PX, Tube, featherTube, mesh, plume, spike, toX, toY } from './geometry.js';
 import { buildHead } from './head.js';
 import { createRig, unrigged } from './rig.js';
-import { antlerMaps, downMaps, eyeMap, featherMaps, hornMaps, random } from './textures.js';
+import { antlerMaps, downMaps, eyeMaps, featherMaps, hornMaps, random } from './textures.js';
 import { buildWings } from './wings.js';
 
 export { toX, toY };
@@ -35,10 +35,12 @@ function makeMaterials() {
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, premultipliedAlpha: true,
     }),
     down: physical({ ...downMaps(), roughness: 0.85 }),
+    // Bare skin on the tip of the muzzle and in the ears.
+    skin: physical({ roughness: 0.62, sheen: 0.3, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xdcefaa) }),
     antler: physical({ ...antlerMaps(), roughness: 0.68, clearcoat: 0.12 }),
     horn: physical({ ...hornMaps(), roughness: 0.36, clearcoat: 0.6, clearcoatRoughness: 0.25 }),
     eye: new THREE.MeshPhysicalMaterial({
-      map: eyeMap(), roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.02, emissive: 0x2a1500,
+      ...eyeMaps(), emissive: 0xffffff, roughness: 0.14, clearcoat: 1, clearcoatRoughness: 0.03, specularIntensity: 0.4,
     }),
     ink: new THREE.MeshPhysicalMaterial({ color: 0x0c0808, roughness: 0.55 }),
   };
