@@ -50,10 +50,11 @@ function makeMaterials() {
 const tinted = (color, rand) => color.clone().offsetHSL((rand() - 0.5) * 0.05, 0, 0).multiplyScalar(0.78 + rand() * 0.44);
 const pale = (amount) => (color) => color.clone().lerp(PALETTE.glint, amount);
 
-// A low mane of upright feathers from the nape to the end of the tail.
+// A low mane of upright feathers from between the wings to the end of the tail.
+// It starts well behind the head, so nothing sticks out at the back of it.
 function mane(tube, rand, end) {
   const buf = new Buffers();
-  for (let s = 0.5; s < end;) {
+  for (let s = 1.1; s < end;) {
     const height = lerp(0.29, 0.13, s / tube.length) * (0.75 + rand() * 0.5);
     const { N, T, B } = tube.frame(s);
     for (const side of [-1, 1]) {
