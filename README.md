@@ -13,5 +13,5 @@ The site is served from the `gh-pages` branch, so a change goes live once it is 
     npm run build
 
 - `src/`: the model, walk cycle and viewer
-- `out/thumb.jpg`: the drawing shown on the page
+- `out/drawing.jpg`: the drawing shown on the page
 - `out/still.webp`: a saved picture of the model, shown where scripts can't run
