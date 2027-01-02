@@ -4,10 +4,31 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { createGround } from './ground.js';
 import { createDragon } from './model.js';
+import { createMoth } from './moth.js';
 import { setUpDrawing } from './drawing.js';
 
 const FOV = 26;
-const CENTRE = new THREE.Vector3(0.38, 2.2, 0);
+// What changes with the creature on show. The dragon is the one the page opens with.
+const CREATURES = {
+  dragon: {
+    create: createDragon, title: 'Pencil Dragon', noun: 'dragon', file: 'dragon.glb',
+    centre: new THREE.Vector3(0.38, 2.2, 0),
+    fit: [3.9, 3.8], // half the height and half the width that must show
+    rise: 1.15, // how far the camera follows it up when it flies
+    shadow: { x: 0.3, width: 6.4, depth: 2.6 },
+    floor: 0, // it walks towards -x
+    toneMapping: THREE.ACESFilmicToneMapping, exposure: 1.05,
+  },
+  moth: {
+    create: createMoth, title: 'Fluffy Moth', noun: 'moth', file: 'moth.glb',
+    centre: new THREE.Vector3(0.22, 1.75, 0),
+    fit: [2.9, 4.05],
+    rise: 1.0,
+    shadow: { x: 0, width: 2.8, depth: 1.8 },
+    floor: Math.PI / 2, // it walks towards +z, out of the drawing
+    toneMapping: THREE.NeutralToneMapping, exposure: 0.9, // keeps the painted colours true
+  },
+};
 const VIEWS = {
   drawing: { azimuth: 0, elevation: 0 },
   threeQuarter: { azimuth: -0.65, elevation: 0.2 },
@@ -17,8 +38,9 @@ async function main() {
   const canvas = document.getElementById('scene');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  let shown = CREATURES.dragon;
+  renderer.toneMapping = shown.toneMapping;
+  renderer.toneMappingExposure = shown.exposure;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   const scene = new THREE.Scene();
@@ -39,13 +61,13 @@ async function main() {
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.025;
   sun.shadow.radius = 6;
-  sun.target.position.copy(CENTRE);
+  sun.target.position.copy(shown.centre);
   const rim = new THREE.DirectionalLight(0xd5e4ff, 2.6);
   rim.position.set(4, 5, -7);
   scene.add(sun, sun.target, rim, new THREE.HemisphereLight(0xf4efe8, 0x5c5248, 0.7));
 
-  const dragon = await createDragon();
-  scene.add(dragon.object);
+  let creature = await shown.create();
+  scene.add(creature.object);
 
   // A soft graphite smudge for a shadow.
   const blot = document.createElement('canvas');
@@ -60,7 +82,7 @@ async function main() {
     new THREE.PlaneGeometry(1, 1),
     new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(blot), transparent: true, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.set(0.3, -0.085, 0);
+  shadow.position.set(shown.shadow.x, -0.085, 0);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.1 }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.09;
@@ -73,12 +95,12 @@ async function main() {
   controls.minDistance = 4;
   controls.maxDistance = 60;
   controls.autoRotateSpeed = 2.2;
-  controls.target.copy(CENTRE);
+  controls.target.copy(shown.centre);
 
-  // Distance at which the whole dragon fits, whatever the window shape.
+  // Distance at which the whole creature fits, whatever the window shape.
   const fitDistance = () => {
     const t = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
-    return Math.max(3.9 / t, 3.8 / (t * camera.aspect));
+    return Math.max(shown.fit[0] / t, shown.fit[1] / (t * camera.aspect));
   };
 
   const place = (azimuth, elevation, distance) => {
@@ -91,7 +113,7 @@ async function main() {
   };
 
   let flight = null;
-  let followed = 0; // how far the camera has risen to follow a flying dragon
+  let followed = 0; // how far the camera has risen to follow a flying creature
   const flyTo = (view) => {
     // Use up any momentum from a drag first, or it carries the camera past the view.
     controls.enableDamping = false;
@@ -147,12 +169,67 @@ async function main() {
   };
   document.getElementById('compare').addEventListener('click', showDrawing);
 
+  // ---------------------------------------------------------------- picker
+  const picker = [...document.querySelectorAll('[data-creature]')];
+  const light = (name) => {
+    for (const b of picker) b.setAttribute('aria-pressed', String(b.dataset.creature === name));
+  };
+  const drawings = {
+    dragon: document.querySelector('#card img').src,
+    moth: document.querySelector('[data-creature="moth"]').dataset.drawing,
+  };
+
+  // Everything about the page and the stage that belongs to one creature.
+  const dress = (name) => {
+    shown = CREATURES[name];
+    renderer.toneMapping = shown.toneMapping;
+    renderer.toneMappingExposure = shown.exposure;
+    floor.object.rotation.z = shown.floor;
+    floor.object.position.x = shadow.position.x = shown.shadow.x;
+    document.title = `${shown.title} in 3D`;
+    document.getElementById('title').textContent = shown.title;
+    document.getElementById('noun').textContent = shown.noun;
+    canvas.setAttribute('aria-label', `Interactive 3D model of the ${shown.noun} drawing`);
+    for (const img of document.querySelectorAll('#card img, #sketch img')) {
+      img.src = drawings[name];
+      img.alt = `The ${shown.noun} cut out of the original drawing`;
+    }
+  };
+
+  // Each model is built the first time it is picked, then kept.
+  const built = new Map([['dragon', Promise.resolve(creature)]]);
+  const build = (name) => {
+    // The pause lets the button light up before building holds up the page.
+    if (!built.has(name)) built.set(name, new Promise((done) => setTimeout(done, 30)).then(CREATURES[name].create));
+    return built.get(name);
+  };
+  let wanted = 'dragon';
+  const pick = async (name) => {
+    cancelIntro();
+    wanted = name;
+    light(name);
+    const next = await build(name);
+    if (wanted !== name || next === creature) return; // another was picked meanwhile
+    scene.remove(creature.object);
+    creature = next;
+    scene.add(creature.object);
+    // Come down from following a flying one, then frame the new one from the same side.
+    controls.target.y -= followed;
+    camera.position.y -= followed;
+    followed = 0;
+    const seen = flight ? flight.to : new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+    dress(name);
+    lastFit = fitDistance();
+    flyTo({ azimuth: seen.theta, elevation: Math.PI / 2 - seen.phi });
+  };
+  for (const b of picker) b.addEventListener('click', () => pick(b.dataset.creature));
+
   let exporting = false;
   document.getElementById('save').addEventListener('click', async () => {
     if (exporting) return;
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([await exportModel()], { type: 'model/gltf-binary' }));
-    link.download = 'dragon.glb';
+    link.download = shown.file;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   });
@@ -161,9 +238,10 @@ async function main() {
   async function exportModel() {
     // The exporter is asynchronous, so the animation loop must hold still.
     exporting = true;
-    const resume = dragon.still();
+    const model = creature;
+    const resume = model.still();
     try {
-      return await new GLTFExporter().parseAsync(dragon.plain(), { binary: true });
+      return await new GLTFExporter().parseAsync(model.plain(), { binary: true });
     } finally {
       resume();
       exporting = false;
@@ -181,7 +259,7 @@ async function main() {
   setMode('pose');
   controls.addEventListener('start', () => { cancelIntro(); flight = null; });
 
-  // Tap or click the dragon to make it flap and blink.
+  // Tap or click the creature to make it flap and blink.
   const ray = new THREE.Raycaster();
   let pressed = null;
   canvas.addEventListener('pointerdown', (e) => { pressed = { x: e.clientX, y: e.clientY }; });
@@ -191,8 +269,8 @@ async function main() {
     ray.setFromCamera(new THREE.Vector2(
       ((e.clientX - box.left) / box.width) * 2 - 1,
       -((e.clientY - box.top) / box.height) * 2 + 1), camera);
-    if (ray.intersectObject(dragon.object, true).length) {
-      dragon.poke();
+    if (ray.intersectObject(creature.object, true).length) {
+      creature.poke();
       if (mode === 'pose') setMode('idle');
     }
   });
@@ -204,21 +282,21 @@ async function main() {
     if (exporting) return;
     timer.update(now);
     const dt = held ? 0 : Math.min(timer.getDelta(), 0.05);
-    dragon.update(dt, mode);
-    floor.update(dragon.walking, dragon.travelled);
+    creature.update(dt, mode);
+    floor.update(creature.walking, creature.travelled);
 
-    const rise = dragon.lift * 1.15; // follow it up, so its head stays clear of the title
+    const rise = creature.lift * shown.rise; // follow it up, so its head stays clear of the title
     controls.target.y += rise - followed;
     camera.position.y += rise - followed;
     followed = rise;
-    shadow.scale.set(6.4 * (1 - 0.3 * dragon.lift), 2.6 * (1 - 0.3 * dragon.lift), 1);
-    shadow.material.opacity = 1 - 0.5 * dragon.lift;
+    shadow.scale.set(shown.shadow.width * (1 - 0.3 * creature.lift), shown.shadow.depth * (1 - 0.3 * creature.lift), 1);
+    shadow.material.opacity = 1 - 0.5 * creature.lift;
 
     if (flight) {
       flight.t = Math.min(1, flight.t + dt / 1.1);
       const k = THREE.MathUtils.smootherstep(flight.t, 0, 1);
       const { from, to } = flight;
-      controls.target.lerpVectors(flight.fromTarget, CENTRE, k);
+      controls.target.lerpVectors(flight.fromTarget, shown.centre, k);
       controls.target.y += followed * k;
       camera.position.setFromSphericalCoords(
         THREE.MathUtils.lerp(from.radius, to.radius, k),
@@ -240,16 +318,17 @@ async function main() {
       cancelIntro();
       held = true;
       setMode(next);
-      dragon.seek(next, gait);
-      floor.update(dragon.walking, dragon.travelled);
+      creature.seek(next, gait);
+      floor.update(creature.walking, creature.travelled);
     },
-    look(azimuth, elevation, zoom = 1, x = CENTRE.x, y = CENTRE.y) {
+    look(azimuth, elevation, zoom = 1, x = shown.centre.x, y = shown.centre.y) {
       cancelIntro();
       flight = null;
       controls.target.set(x, y + followed, 0);
       place(azimuth, elevation, fitDistance() / zoom);
     },
-    poke: () => dragon.poke(),
+    poke: () => creature.poke(),
+    pick,
     exportModel,
   };
 }
