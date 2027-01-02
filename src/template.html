@@ -13,6 +13,9 @@
   header { position: fixed; top: 14px; left: 18px; pointer-events: none; }
   h1 { margin: 0; font-size: 22px; }
   header p { margin: 2px 0 0; font-size: 13px; opacity: .72; }
+  #picker { display: flex; gap: 8px; margin-top: 10px; pointer-events: auto; }
+  #picker button { display: flex; align-items: center; gap: 6px; padding: 2px 14px 2px 6px; font-size: 14px; }
+  #picker img { width: 40px; height: 40px; border-radius: 50%; background: #e4e1db; }
   button { font: inherit; color: inherit; cursor: pointer; border: 1.5px solid #3b393d; background: #fbf9f3;
     border-radius: 255px 14px 225px 14px / 14px 225px 14px 255px; }
   button:hover { background: #fff; }
@@ -37,13 +40,15 @@
     flex-wrap: wrap; justify-content: center; gap: 8px 18px; padding: 0 10px; pointer-events: none; }
   nav div { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; pointer-events: auto; }
   nav button { padding: 7px 15px; font-size: 14px; }
-  nav button[aria-pressed="true"] { background: #353338; color: #f7f5ef; }
+  nav button[aria-pressed="true"], #picker button[aria-pressed="true"] { background: #353338; color: #f7f5ef; }
   /* Until the 3D view is running (or where scripts never run, as in the iPhone file preview). */
   #still { position: fixed; top: 50%; left: 50%; max-width: 92vw; max-height: 62vh; transform: translate(-50%, -50%); }
   #note { position: fixed; left: 0; right: 0; bottom: max(18px, env(safe-area-inset-bottom)); margin: 0;
     padding: 0 24px; text-align: center; font-size: 14px; line-height: 1.45; }
-  body.live #still, body.live #note, body:not(.live) nav, body:not(.live) header p { display: none; }
+  body.live #still, body.live #note, body:not(.live) nav, body:not(.live) header p,
+  body:not(.live) #picker { display: none; }
   @media (max-width: 560px) { header p { display: none; } h1 { font-size: 17px; }
+    #picker { flex-direction: column; width: max-content; } #picker img { width: 32px; height: 32px; }
     nav button { padding: 6px 11px; font-size: 13px; } }
 </style>
 </head>
@@ -51,8 +56,12 @@
 <canvas id="scene" aria-label="Interactive 3D model of the dragon drawing"></canvas>
 <img id="still" src="__STILL__" alt="The 3D dragon">
 <header>
-  <h1>Pencil Dragon</h1>
-  <p>Drag to turn &middot; scroll or pinch to zoom &middot; tap the dragon</p>
+  <h1 id="title">Pencil Dragon</h1>
+  <p>Drag to turn &middot; scroll or pinch to zoom &middot; tap the <span id="noun">dragon</span></p>
+  <div id="picker" role="group" aria-label="Creature">
+    <button type="button" data-creature="dragon" aria-pressed="true"><img src="__DRAGON_THUMB__" alt="">Dragon</button>
+    <button type="button" data-creature="moth" aria-pressed="false" data-drawing="__MOTH_DRAWING__"><img src="__MOTH_THUMB__" alt="">Moth</button>
+  </div>
 </header>
 <button id="card" type="button" title="Look closer at the drawing">
   <img src="__DRAWING__" alt="The dragon cut out of the original drawing">
